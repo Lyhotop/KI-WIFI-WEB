@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ESP32 Wi-Fi WIDS — EWMA, Kill-Chain & NVS Audit</title>
+    <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+<div class="container">
+    <div class="header">
+        <div>
+            <h1><span id="dot" class="status-dot"></span>ESP32 Wi-Fi WIDS - Lykhohrai Andrii</h1>
+            <small id="connStatus" style="color: var(--muted);">Відключено від сенсора</small>
+        </div>
+        <div class="controls">
+            <button id="btnConnect" class="primary">Підключитися по BLE</button>
+            <button id="btnScan" disabled>Пауза</button>
+            <select id="selChannel" disabled>
+                <option value="0">Канал: Авто (1–13)</option>
+                <option value="1">Канал 1</option><option value="2">Канал 2</option>
+                <option value="3">Канал 3</option><option value="4">Канал 4</option>
+                <option value="5">Канал 5</option><option value="6">Канал 6</option>
+                <option value="7">Канал 7</option><option value="8">Канал 8</option>
+                <option value="9">Канал 9</option><option value="10">Канал 10</option>
+                <option value="11">Канал 11</option><option value="12">Канал 12</option>
+                <option value="13">Канал 13</option>
+            </select>
+            <button id="btnExportCsv" class="export" disabled>Експорт CSV</button>
+            <button id="btnExportJson" class="export" disabled>Експорт JSON (Експеримент)</button>
+        </div>
+    </div>
+
+    <div class="stats-grid">
+        <div class="stat-box"><div class="stat-label">Поточний канал</div><div id="stCh" class="stat-val">—</div></div>
+        <div class="stat-box"><div class="stat-label">Таблиця AP (SRAM)</div><div id="stAps" class="stat-val">0 / 64</div></div>
+        <div class="stat-box"><div class="stat-label">Whitelist (NVS)</div><div id="stWl" class="stat-val">0 / 8</div></div>
+        <div class="stat-box"><div class="stat-label">Трафік / EWMA (μ)</div><div id="stPps" class="stat-val">0 / 0</div></div>
+        <div class="stat-box"><div class="stat-label">Аномалія Z-Score</div><div id="stZ" class="stat-val">0.00</div></div>
+        <div class="stat-box"><div class="stat-label">Пакети / Втрати черги</div><div id="stRx" class="stat-val">0 / 0</div></div>
+        <div class="stat-box"><div class="stat-label">Вільна SRAM / GC</div><div id="stHeap" class="stat-val">—</div></div>
+        <div class="stat-box"><div class="stat-label">NVS Чорний ящик</div><div id="stNvsA" class="stat-val" style="color:#f87171;">0 / 24</div></div>
+    </div>
+
+    <div class="chart-panel">
+        <div class="chart-head">
+            <span><b>Статистична модель ефіру (EWMA Baseline & Z-Score)</b> — <span id="calStatus" style="color:#eab308;">Очікування підключення...</span></span>
+            <span><span style="color:#38bdf8;">■ Трафік (pps)</span> &nbsp; <span style="color:#22c55e;">■ Baseline μ</span> &nbsp; <span style="color:#f87171;">■ Z-Score (поріг 3.5)</span></span>
+        </div>
+        <canvas id="trafficChart" width="1260" height="165"></canvas>
+        <div style="font-size:11px; color:var(--muted); margin-top:10px;">Розподіл перехоплених кадрів по каналах 2.4 ГГц (Ch 1–13):</div>
+        <div id="chChart" class="ch-bar-row"></div>
+    </div>
+
+    <div class="algo-grid">
+        <div class="algo-card">
+            <div class="algo-title"><span>1. Deauth + Seq / Reason</span><span id="valDeauth" class="mono">0 / 8</span></div>
+            <div class="algo-desc">Кадри 0x0C/0x0A + аналіз Sequence та Reason Code</div>
+            <div class="bar-bg"><div id="barDeauth" class="bar-fill"></div></div>
+            <div class="algo-meta"><span>Поріг: 8 pkts/2s/AP</span><span id="stDeauth">Норма</span></div>
+        </div>
+
+        <div class="algo-card">
+            <div class="algo-title"><span>2. Beacon Flood</span><span id="valBeacon" class="mono">0 / 15</span></div>
+            <div class="algo-desc">Нові невідомі BSSID у вікні 2 с</div>
+            <div class="bar-bg"><div id="barBeacon" class="bar-fill"></div></div>
+            <div class="algo-meta"><span>Поріг: 15 BSSID/2s</span><span id="stBeacon">Норма</span></div>
+        </div>
+
+        <div class="algo-card">
+            <div class="algo-title"><span>3. Probe Request Flood</span><span id="valProbe" class="mono">0 / 30</span></div>
+            <div class="algo-desc">Масові запити сканування (subtype 0x04) у вікні 2 с</div>
+            <div class="bar-bg"><div id="barProbe" class="bar-fill"></div></div>
+            <div class="algo-meta"><span>Поріг: 30 pkts/2s</span><span id="stProbe">Норма</span></div>
+        </div>
+
+        <div class="algo-card">
+            <div class="algo-title"><span>4. Auth / Assoc Flood</span><span id="valAuthAssoc" class="mono">0 / 15</span></div>
+            <div class="algo-desc">Флуд кадрів Auth (0x0B) / Assoc Req (0x00) у вікні 2 с</div>
+            <div class="bar-bg"><div id="barAuthAssoc" class="bar-fill"></div></div>
+            <div class="algo-meta"><span>Поріг: 15 pkts/2s</span><span id="stAuthAssoc">Норма</span></div>
+        </div>
+
+        <div class="algo-card">
+            <div class="algo-title"><span>5. Evil Twin & Whitelist</span><span id="valRogue" class="mono">0 інц.</span></div>
+            <div class="algo-desc">NVS Whitelist, RSN Downgrade та Kill-Chain FSM</div>
+            <div class="bar-bg"><div id="barRogue" class="bar-fill"></div></div>
+            <div class="algo-meta"><span>Multi-factor FSM</span><span id="stRogue">Чисто</span></div>
+        </div>
+    </div>
+
+    <div class="grid-main">
+        <div class="panel">
+            <div class="panel-head">
+                <h2>Журнал подій (INFO / WARN / CRIT)</h2>
+                <div>
+                    <button id="btnLoadHist" disabled style="padding: 4px 8px; font-size: 11px;">Зчитати NVS</button>
+                    <button id="btnClearAlerts" style="padding: 4px 8px; font-size: 11px;">Очистити</button>
+                </div>
+            </div>
+            <div id="alertsList" style="max-height: 430px; overflow-y: auto;">
+                <div style="color: var(--muted); font-size: 13px;">Подій не зафіксовано.</div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <div class="panel-head">
+                <h2>Пасивний аудит AP, Індекс конфігурації та Whitelist (NVS)</h2>
+                <div>
+                    <button id="btnRefreshAps" disabled style="padding: 4px 8px; font-size: 11px;">Оновити</button>
+                    <button id="btnClearWl" disabled style="padding: 4px 8px; font-size: 11px;">Скинути Whitelist</button>
+                </div>
+            </div>
+            <div style="max-height: 430px; overflow-y: auto;">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>SSID</th>
+                            <th>BSSID</th>
+                            <th>Ch / RSSI</th>
+                            <th>RSN / PMF</th>
+                            <th>Індекс</th>
+                            <th>Аудит / Дія</th>
+                        </tr>
+                    </thead>
+                    <tbody id="apTableBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
